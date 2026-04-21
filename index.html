@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pixel Office — Living Simulation</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #1a1a2e;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  min-height: 100vh;
+  font-family: 'Courier New', monospace;
+  color: #e0e0e0;
+}
+canvas {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  border-radius: 8px;
+  box-shadow: 0 0 40px rgba(0,0,0,0.5);
+}
+#info {
+  margin-top: 16px;
+  font-size: 12px;
+  color: #888;
+  text-align: center;
+  line-height: 1.6;
+}
+#tooltip {
+  position: fixed;
+  background: rgba(20,20,30,0.95);
+  border: 1px solid #444;
+  border-radius: 6px;
+  padding: 8px 12px;
+  font-size: 11px;
+  color: #ddd;
+  pointer-events: none;
+  display: none;
+  z-index: 100;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+}
+#tooltip .name { color: #6dbf6d; font-weight: bold; }
+#tooltip .role { color: #888; }
+#tooltip .activity { color: #d4a373; margin-top: 4px; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="info">Click a person to see what they're doing • Watch them live their office lives</div>
+<div id="tooltip"></div>
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const tooltip = document.getElementById('tooltip');
+
+// Pixel scale for retro look
+const PIXEL = 4;
+const W = 320, H = 200;
+canvas.width = W * PIXEL;
+canvas.height = H * PIXEL;
+ctx.scale(PIXEL, PIXEL);
+ctx.imageSmoothingEnabled = false;
+
+// Office layout (tile-based, 16x16 tiles)
+const TILE = 16;
+const COLS = Math.ceil(W / TILE);
+const ROWS = Math.ceil(H / TILE);
+
+// Colors
+const C = {
+  floor1: '#2d2d44', floor2: '#2a2a40',
+  wall: '#1e1e32', wallTop: '#3a3a55',
+  desk: '#5c4033', deskTop: '#6b4d3d',
+  chair: '#4a4a6a', chairBack: '#5a5a7a',
+  monitor: '#1a1a2e', screen: '#4a9eff',
+  screenOff: '#0a1628',
+  plantPot: '#8b6914', plantGreen: '#3a8c3a',
+  plantLight: '#5cb85c',
+  waterCooler: '#c0c0c0', water: '#4a9eff',
+  coffee: '#6b4d3a', coffeeDark: '#4a3525',
+  paper: '#e8e0d0', carpet: '#3d2d50',
+  window: '#87ceeb', windowFrame: '#555',
+  sun: '#ffd700', moon: '#e0e0e0',
+  door: '#4a3525', doorFrame: '#5c4033',
+};
+
+// Time
+let time = 8.5; // 8:30 AM
+let dayTime = 0;
+
+// People
+const names = ['Alex','Jordan','Taylor','Morgan','Casey','Riley','Quinn','Avery'];
+const roles = ['Dev','Designer','Manager','Dev','Designer','HR','Dev','CEO'];
+const skinTones = ['#f5d5b5','#e8c4a0','#d4a574','#c8956c','#8b6914','#a07850'];
+const shirtColors = ['#5c7cfa','#fa5252','#40c057','#fab005','#7950f2','#e64980','#15aabf','#fd7e14'];
+const hairColors = ['#2d2d2d','#4a3000','#8b6914','#c0c0c0','#6b4d3a','#1a1a3e'];
+
+class Person {
+  constructor(i) {
+    this.name = names[i];
+    this.role = roles[i];
+    this.x = 50 + Math.random() * (W - 100);
+    this.y = 50 + Math.random() * (H - 100);
+    this.targetX = this.x;
+    this.targetY = this.y;
+    this.speed = 0.3 + Math.random() * 0.3;
+    this.dir = Math.floor(Math.random() * 4); // 0=down,1=up,2=left,3=right
+    this.frame = 0;
+    this.animTimer = 0;
+    this.skin = skinTones[Math.floor(Math.random() * skinTones.length)];
+    this.shirt = shirtColors[i];
+    this.hair = hairColors[Math.floor(Math.random() * hairColors.length)];
+    this.pants = '#2d2d3d';
+    this.state = 'idle';
+    this.stateTimer = 0;
+    this.desk = {x: 40 + (i % 4) * 70, y: 40 + Math.floor(i / 4) * 80};
+    this.activity = 'Working';
+    this.targetActivity = '';
+  }
+
+  update() {
+    this.stateTimer++;
+    
+    // State machine
+    if (this.state === 'idle') {
+      if (this.stateTimer > 60 + Math.random() * 120) {
+        this.pickNewTarget();
+      }
+    } else if (this.state === 'walking') {
+      const dx = this.targetX - this.x;
+      const dy = this.targetY - this.y;
+      const dist = Math.sqrt(dx*dx + dy*dy);
+      
+      if (dist < 2) {
+        this.state = 'idle';
+        this.stateTimer = 0;
+        this.activity = this.targetActivity || 'Thinking';
+      } else {
+        this.x += (dx / dist) * this.speed;
+        this.y += (dy / dist) * this.speed;
+        this.dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 3 : 2) : (dy > 0 ? 0 : 1);
+        this.animTimer++;
+      }
+    } else if (this.state === 'working') {
+      this.activity = 'Typing...';
+      if (this.stateTimer > 200 + Math.random() * 300) {
+        this.state = 'idle';
+        this.stateTimer = 0;
+      }
+    }
+
+    if (this.state === 'walking' && this.animTimer % 8 === 0) {
+      this.frame = (this.frame + 1) % 4;
+    } else if (this.state !== 'walking') {
+      this.frame = 0;
+    }
+  }
+
+  pickNewTarget() {
+    const r = Math.random();
+    if (r < 0.4) {
+      // Go to desk
+      this.targetX = this.desk.x + 12;
+      this.targetY = this.desk.y + 8;
+      this.targetActivity = 'Working';
+      this.state = 'walking';
+    } else if (r < 0.6) {
+      // Get coffee
+      this.targetX = 280;
+      this.targetY = 140;
+      this.targetActivity = 'Getting coffee';
+      this.state = 'walking';
+    } else if (r < 0.75) {
+      // Water cooler chat
+      this.targetX = 20;
+      this.targetY = 140;
+      this.targetActivity = 'Chatting';
+      this.state = 'walking';
+    } else if (r < 0.85) {
+      // Window
+      this.targetX = 160;
+      this.targetY = 30;
+      this.targetActivity = 'Staring out window';
+      this.state = 'walking';
+    } else {
+      // Random wander
+      this.targetX = 30 + Math.random() * (W - 60);
+      this.targetY = 30 + Math.random() * (H - 60);
+      this.targetActivity = 'Walking around';
+      this.state = 'walking';
+    }
+    this.stateTimer = 0;
+    this.activity = this.targetActivity;
+  }
+}
+
+const people = names.map((_, i) => new Person(i));
+
+// Particles (dust motes, coffee steam)
+const particles = [];
+for (let i = 0; i < 20; i++) {
+  particles.push({
+    x: Math.random() * W, y: Math.random() * H,
+    vx: (Math.random() - 0.5) * 0.2, vy: -Math.random() * 0.3,
+    life: Math.random(), maxLife: 0.5 + Math.random() * 0.5,
+    type: Math.random() > 0.7 ? 'steam' : 'dust'
+  });
+}
+
+function drawPixelRect(x, y, w, h, color) {
+  ctx.fillStyle = color;
+  ctx.fillRect(Math.floor(x), Math.floor(y), w, h);
+}
+
+function drawPerson(p) {
+  const x = Math.floor(p.x);
+  const y = Math.floor(p.y);
+  const bob = p.state === 'walking' ? Math.sin(p.animTimer * 0.3) * 2 : 0;
+  
+  // Shadow
+  drawPixelRect(x - 3, y + 10, 7, 2, 'rgba(0,0,0,0.3)');
+  
+  // Legs (animated)
+  const legOffset = p.state === 'walking' ? Math.sin(p.animTimer * 0.4) * 3 : 0;
+  drawPixelRect(x - 2, y + 4 + bob, 2, 5, p.pants);
+  drawPixelRect(x + 1, y + 4 - bob, 2, 5, p.pants);
+  if (p.state === 'walking') {
+    drawPixelRect(x - 2 + legOffset, y + 8, 2, 2, '#1a1a2e'); // shoe
+    drawPixelRect(x + 1 - legOffset, y + 8, 2, 2, '#1a1a2e'); // shoe
+  }
+  
+  // Body
+  drawPixelRect(x - 3, y - 2, 7, 7, p.shirt);
+  
+  // Arms
+  if (p.state === 'walking') {
+    const armSwing = Math.sin(p.animTimer * 0.4) * 2;
+    drawPixelRect(x - 5, y + armSwing, 2, 4, p.shirt);
+    drawPixelRect(x + 4, y - armSwing, 2, 4, p.shirt);
+  } else {
+    drawPixelRect(x - 5, y, 2, 4, p.shirt);
+    drawPixelRect(x + 4, y, 2, 4, p.shirt);
+  }
+  
+  // Head
+  drawPixelRect(x - 2, y - 6, 5, 5, p.skin);
+  
+  // Hair
+  drawPixelRect(x - 3, y - 7, 7, 3, p.hair);
+  drawPixelRect(x - 3, y - 5, 2, 2, p.hair);
+  drawPixelRect(x + 2, y - 5, 2, 2, p.hair);
+  
+  // Eyes (direction based)
+  const eyeColor = '#1a1a2e';
+  if (p.dir === 0 || p.dir === 3) { // down or right
+    drawPixelRect(x + 1, y - 4, 1, 1, eyeColor);
+  }
+  if (p.dir === 0 || p.dir === 2) { // down or left
+    drawPixelRect(x - 1, y - 4, 1, 1, eyeColor);
+  }
+  if (p.dir === 1) { // up
+    drawPixelRect(x - 1, y - 4, 1, 1, eyeColor);
+    drawPixelRect(x + 1, y - 4, 1, 1, eyeColor);
+  }
+}
+
+function drawOffice() {
+  // Floor with checker pattern
+  for (let row = 0; row < ROWS; row++) {
+    for (let col = 0; col < COLS; col++) {
+      drawPixelRect(col * TILE, row * TILE, TILE, TILE,
+        (row + col) % 2 === 0 ? C.floor1 : C.floor2);
+    }
+  }
+  
+  // Carpet area
+  for (let row = 6; row < 11; row++) {
+    for (let col = 2; col < 18; col++) {
+      drawPixelRect(col * TILE, row * TILE, TILE, TILE, C.carpet);
+    }
+  }
+  
+  // Windows (top)
+  for (let i = 0; i < 3; i++) {
+    const wx = 80 + i * 80;
+    drawPixelRect(wx, 4, 40, 20, C.window);
+    // Window frame
+    drawPixelRect(wx, 4, 40, 2, C.windowFrame);
+    drawPixelRect(wx, 22, 40, 2, C.windowFrame);
+    drawPixelRect(wx, 4, 2, 20, C.windowFrame);
+    drawPixelRect(wx + 38, 4, 2, 20, C.windowFrame);
+    drawPixelRect(wx + 19, 4, 2, 20, C.windowFrame);
+    // Sun/moon
+    const isDay = time > 6 && time < 18;
+    if (isDay) {
+      drawPixelRect(wx + 8, 8, 4, 4, C.sun);
+    } else {
+      drawPixelRect(wx + 8, 8, 3, 3, C.moon);
+    }
+  }
+  
+  // Desks (4 desks, 2x2 arrangement)
+  const desks = [{x:48,y:48},{x:118,y:48},{x:48,y:128},{x:118,y:128}];
+  desks.forEach((d, i) => {
+    // Desk
+    drawPixelRect(d.x, d.y, 32, 20, C.desk);
+    drawPixelRect(d.x, d.y, 32, 3, C.deskTop);
+    // Monitor
+    drawPixelRect(d.x + 10, d.y - 8, 12, 10, C.monitor);
+    const screenColor = people[i] && people[i].state === 'working' ? C.screen : C.screenOff;
+    drawPixelRect(d.x + 12, d.y - 6, 8, 6, screenColor);
+    // Keyboard
+    drawPixelRect(d.x + 12, d.y + 2, 8, 2, '#444');
+    // Chair
+    drawPixelRect(d.x + 12, d.y + 20, 8, 10, C.chair);
+    drawPixelRect(d.x + 10, d.y + 20, 12, 3, C.chairBack);
+    // Papers
+    drawPixelRect(d.x + 24, d.y + 4, 6, 4, C.paper);
+    drawPixelRect(d.x + 26, d.y + 3, 4, 3, C.paper);
+  });
+  
+  // Coffee station (bottom right)
+  drawPixelRect(260, 130, 30, 24, C.coffee);
+  drawPixelRect(260, 130, 30, 3, C.coffeeDark);
+  // Coffee machine
+  drawPixelRect(265, 118, 12, 14, '#888');
+  drawPixelRect(267, 120, 8, 8, '#333');
+  drawPixelRect(269, 128, 4, 2, '#654321');
+  // Mugs
+  drawPixelRect(282, 138, 4, 4, '#fff');
+  drawPixelRect(290, 136, 4, 4, '#fff');
+  
+  // Water cooler (left)
+  drawPixelRect(8, 130, 16, 24, C.waterCooler);
+  drawPixelRect(8, 130, 16, 4, '#999');
+  drawPixelRect(12, 142, 8, 8, C.water);
+  // Cups
+  drawPixelRect(18, 148, 3, 3, '#fff');
+  
+  // Plants
+  [ {x: 8, y: 30}, {x: 280, y: 30}, {x: 295, y: 100} ].forEach(p => {
+    drawPixelRect(p.x + 4, p.y + 10, 8, 6, C.plantPot);
+    drawPixelRect(p.x + 2, p.y + 2, 12, 10, C.plantGreen);
+    drawPixelRect(p.x + 4, p.y, 6, 4, C.plantLight);
+    drawPixelRect(p.x, p.y + 4, 4, 6, C.plantGreen);
+    drawPixelRect(p.x + 12, p.y + 4, 4, 6, C.plantGreen);
+  });
+  
+  // Door (bottom center)
+  drawPixelRect(150, 176, 24, 20, C.doorFrame);
+  drawPixelRect(152, 178, 20, 18, C.door);
+  drawPixelRect(168, 186, 2, 3, '#gold'); // handle
+}
+
+function drawParticles() {
+  particles.forEach(p => {
+    p.x += p.vx;
+    p.y += p.vy;
+    p.life -= 0.005;
+    
+    if (p.life <= 0) {
+      p.x = Math.random() * W;
+      p.y = Math.random() * H;
+      p.life = p.maxLife;
+    }
+    
+    const alpha = p.life / p.maxLife;
+    if (p.type === 'steam') {
+      ctx.fillStyle = `rgba(255,255,255,${alpha * 0.3})`;
+      ctx.fillRect(Math.floor(p.x), Math.floor(p.y), 1, 1);
+    } else {
+      ctx.fillStyle = `rgba(255,230,180,${alpha * 0.15})`;
+      ctx.fillRect(Math.floor(p.x), Math.floor(p.y), 1, 1);
+    }
+  });
+}
+
+function drawClock() {
+  const hours = Math.floor(time);
+  const mins = Math.floor((time % 1) * 60);
+  const timeStr = `${hours.toString().padStart(2,'0')}:${mins.toString().padStart(2,'0')}`;
+  
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.fillRect(W - 50, 2, 48, 12);
+  ctx.fillStyle = '#6dbf6d';
+  ctx.font = '8px monospace';
+  ctx.fillText(timeStr, W - 46, 10);
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  
+  drawOffice();
+  
+  // Draw people (sorted by Y for depth)
+  const sorted = [...people].sort((a, b) => a.y - b.y);
+  sorted.forEach(p => {
+    drawPerson(p);
+    // If working at desk, show typing effect
+    if (p.activity === 'Working' && Math.random() > 0.7) {
+      const desk = p.desk;
+      ctx.fillStyle = '#4a9eff';
+      ctx.fillRect(desk.x + 14, desk.y - 4, 1, 1);
+    }
+  });
+  
+  drawParticles();
+  drawClock();
+  
+  // Time of day overlay
+  if (time < 7 || time > 19) {
+    ctx.fillStyle = 'rgba(10,10,40,0.3)';
+    ctx.fillRect(0, 0, W, H);
+  }
+}
+
+function update() {
+  time += 0.002;
+  if (time >= 24) time = 0;
+  
+  people.forEach(p => p.update());
+}
+
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// Mouse interaction
+canvas.addEventListener('click', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const mx = (e.clientX - rect.left) / PIXEL;
+  const my = (e.clientY - rect.top) / PIXEL;
+  
+  for (const p of people) {
+    if (Math.abs(mx - p.x) < 10 && Math.abs(my - p.y) < 14) {
+      tooltip.style.display = 'block';
+      tooltip.style.left = e.clientX + 12 + 'px';
+      tooltip.style.top = e.clientY + 'px';
+      tooltip.innerHTML = `
+        <div class="name">${p.name}</div>
+        <div class="role">${p.role}</div>
+        <div class="activity">${p.activity}</div>
+      `;
+      setTimeout(() => { tooltip.style.display = 'none'; }, 3000);
+      break;
+    }
+  }
+});
+
+canvas.addEventListener('mousemove', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const mx = (e.clientX - rect.left) / PIXEL;
+  const my = (e.clientY - rect.top) / PIXEL;
+  
+  let hovering = false;
+  for (const p of people) {
+    if (Math.abs(mx - p.x) < 10 && Math.abs(my - p.y) < 14) {
+      hovering = true;
+      break;
+    }
+  }
+  canvas.style.cursor = hovering ? 'pointer' : 'default';
+});
+
+// Start
+loop();
+</script>
+</body>
+</html>
